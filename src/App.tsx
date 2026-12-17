@@ -17,7 +17,13 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { defaultSettings, initialConversations, initialSources } from './data';
-import type { AgentSettings, Conversation, Message, Source } from './types';
+import type { AgentSettings, Conversation, Message, Source, AIConnection } from './types';
+
+const defaultConnection: AIConnection = {
+  baseUrl: 'https://api.openai.com/v1',
+  model: 'gpt-4o-mini',
+  apiKey: '',
+};
 
 const formatFileSize = (bytes: number) => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -30,6 +36,7 @@ function App() {
   const [sources, setSources] = useState<Source[]>(initialSources);
   const [attachments, setAttachments] = useState<Source[]>([]);
   const [settings, setSettings] = useState<AgentSettings>(defaultSettings);
+  const [connection, setConnection] = useState<AIConnection>(defaultConnection);
   const [draft, setDraft] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(() => window.innerWidth > 1180);
@@ -102,38 +109,84 @@ function App() {
     if (valid.length === incoming.length) notify(`${added.length} ${added.length === 1 ? 'source' : 'sources'} added to your research space.`);
   };
 
-  const sendMessage = () => {
+  const sendMessage = async () => {
     const content = draft.trim();
     if (!content) return;
 
     const timestamp = Date.now();
+    const conversationId = activeConversation?.id ?? `exploration-${timestamp}`;
+    const assistantId = `assistant-${timestamp}`;
     const userMessage: Message = { id: `user-${timestamp}`, role: 'user', content };
-    const previewMessage: Message = {
-      id: `assistant-${timestamp}`,
+    const pendingMessage: Message = {
+      id: assistantId,
       role: 'assistant',
-      preview: true,
-      content: `Your question is ready for Axiom’s research pipeline. Once the AI engine is connected, this space will combine your selected documents${settings.webSearch ? ', live web results' : ''}, and ${settings.responseStyle.toLowerCase()} explanations into a clear answer${settings.citations ? ' with evidence you can inspect' : ''}.`,
+      content: connection.apiKey.trim()
+        ? 'Axiom is thinking…'
+        : 'Connect an API in Agent settings to enable live AI responses. Your chat interface is ready, but no AI provider is connected yet.',
     };
 
     if (activeConversation) {
       setConversations((current) => current.map((conversation) => (
-        conversation.id === activeConversation.id
-          ? { ...conversation, messages: [...conversation.messages, userMessage, previewMessage] }
+        conversation.id === conversationId
+          ? { ...conversation, messages: [...conversation.messages, userMessage, pendingMessage] }
           : conversation
       )));
     } else {
-      const id = `exploration-${timestamp}`;
       const title = content.length > 36 ? `${content.slice(0, 36).trim()}…` : content;
       setConversations((current) => [{
-        id,
+        id: conversationId,
         title,
         group: 'Today',
-        messages: [userMessage, previewMessage],
+        messages: [userMessage, pendingMessage],
       }, ...current]);
-      setActiveId(id);
+      setActiveId(conversationId);
     }
     setDraft('');
     setAttachments([]);
+
+    if (!connection.apiKey.trim()) return;
+
+    try {
+      const baseUrl = connection.baseUrl.trim().replace(/\/+$/, '');
+      const response = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${connection.apiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model: connection.model.trim(),
+          temperature: settings.creativity,
+          messages: [
+            { role: 'system', content: settings.systemPrompt },
+            ...((conversations.find((item) => item.id === conversationId)?.messages ?? [])
+              .filter((message) => !message.preview)
+              .slice(-12)
+              .map((message) => ({ role: message.role, content: message.content }))),
+            { role: 'user', content },
+          ],
+        }),
+      });
+      const payload = await response.json();
+      if (!response.ok) {
+        const detail = payload?.error?.message || `API request failed (HTTP ${response.status}).`;
+        throw new Error(detail);
+      }
+      const answer = payload?.choices?.[0]?.message?.content;
+      if (typeof answer !== 'string' || !answer.trim()) throw new Error('The provider returned an empty response.');
+      setConversations((current) => current.map((conversation) => (
+        conversation.id === conversationId
+          ? { ...conversation, messages: conversation.messages.map((message) => message.id === assistantId ? { ...message, content: answer.trim() } : message) }
+          : conversation
+      )));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not reach the AI provider.';
+      setConversations((current) => current.map((conversation) => (
+        conversation.id === conversationId
+          ? { ...conversation, messages: conversation.messages.map((item) => item.id === assistantId ? { ...item, content: `Connection error: ${message} Check the API endpoint, model name, key, and provider CORS support.` } : item) }
+          : conversation
+      )));
+    }
   };
 
   const handlePrompt = (prompt: string) => {
@@ -216,7 +269,7 @@ function App() {
             <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar"><Menu size={20} /></button>
             <div className="header-title">
               <h2>{activeConversation?.title || 'New exploration'}</h2>
-              <span><i /> Research workspace</span>
+              <span><i /> {connection.apiKey.trim() ? `AI connected · ${connection.model}` : 'Research workspace · AI not connected'}</span>
             </div>
           </div>
           <div className="header-actions">
@@ -269,11 +322,13 @@ function App() {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
+          connection={connection}
           onClose={() => setSettingsOpen(false)}
-          onSave={(updated) => {
+          onSave={(updated, updatedConnection) => {
             setSettings(updated);
+            setConnection(updatedConnection);
             setSettingsOpen(false);
-            notify('Agent settings saved. Axiom is ready to explore.');
+            notify(updatedConnection.apiKey.trim() ? 'Settings saved. AI connection configured for this session.' : 'Agent settings saved. Add an API key to enable AI responses.');
           }}
         />
       )}

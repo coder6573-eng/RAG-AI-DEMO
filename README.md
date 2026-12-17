@@ -4,12 +4,20 @@ A responsive React and TypeScript research workspace for source-grounded science
 
 ## Features
 
-- Conversational science research interface
+- Conversational science research interface with live AI responses
+- Configurable OpenAI-compatible API endpoint, model ID, and session-only API key
+- BYOK support for providers exposing the OpenAI-compatible chat completions API
 - Knowledge-source and document management
 - Web search, document search, and citation controls
 - Responsive desktop, tablet, and mobile layouts
 - Android app packaging through Capacitor
 - Windows desktop installer through Electron
+
+## AI provider setup
+
+Open **Agent settings** and enter the provider's API base URL, model ID, and API key. The default values target OpenAI-compatible chat completions. The key remains in application memory for the current session and is not written to localStorage; it is sent directly from the app to the configured provider. Some providers may block browser requests with CORS, in which case a small server-side proxy will be needed.
+
+The current connection powers ordinary chat completions. Uploaded source files are currently tracked in the research workspace but are not yet parsed, embedded, or retrieved as a true RAG pipeline. Web search and source-grounded retrieval remain future integrations.
 
 ## Development
 

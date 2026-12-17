@@ -36,3 +36,9 @@ export type AgentSettings = {
   documentSearch: boolean;
   citations: boolean;
 };
+
+export type AIConnection = {
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+};
