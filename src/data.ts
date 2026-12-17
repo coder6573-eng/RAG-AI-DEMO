@@ -10,22 +10,7 @@ export const defaultSettings: AgentSettings = {
   citations: true,
 };
 
-export const initialSources: Source[] = [
-  {
-    id: 'source-exhibition',
-    name: 'Science exhibition brief.pdf',
-    size: '1.8 MB',
-    kind: 'PDF',
-    enabled: true,
-  },
-  {
-    id: 'source-renewable',
-    name: 'Renewable energy notes.docx',
-    size: '840 KB',
-    kind: 'DOCX',
-    enabled: true,
-  },
-];
+export const initialSources: Source[] = [];
 
 export const initialConversations: Conversation[] = [
   {
