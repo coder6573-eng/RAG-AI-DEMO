@@ -23,7 +23,10 @@ const defaultConnection: AIConnection = {
   baseUrl: 'https://api.openai.com/v1',
   model: 'gpt-4o-mini',
   apiKey: '',
+  embeddingModel: 'text-embedding-3-small',
 };
+
+const RAG_API = import.meta.env.VITE_RAG_API_URL || 'http://127.0.0.1:8787';
 
 const formatFileSize = (bytes: number) => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -105,6 +108,32 @@ function App() {
       enabled: true,
     }));
     setSources((current) => [...added, ...current]);
+    void Promise.all(valid.map(async (file, index) => {
+      try {
+        const extension = file.name.split('.').pop()?.toLowerCase();
+        if (!['txt', 'md', 'csv', 'json', 'html', 'htm', 'xml'].includes(extension || '')) {
+          throw new Error('This build indexes TXT, MD, CSV, JSON, HTML and XML files. PDF/DOCX extraction is not enabled yet.');
+        }
+        const response = await fetch(`${RAG_API}/api/ingest`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: file.name, text: await file.text(),
+            provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), embeddingModel: connection.embeddingModel.trim() },
+          }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || 'Document indexing failed.');
+        const localId = added[index].id;
+        setSources((current) => current.map((item) => item.id === localId ? { ...item, id: payload.document.id } : item));
+        setAttachments((current) => current.map((item) => item.id === localId ? { ...item, id: payload.document.id } : item));
+        notify(`${file.name} indexed: ${payload.chunkCount} chunks${payload.embedded ? ' with vector embeddings.' : ' with keyword retrieval.'}`);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : `Could not index ${file.name}.`);
+        const localId = added[index].id;
+        setSources((current) => current.filter((item) => item.id !== localId));
+        setAttachments((current) => current.filter((item) => item.id !== localId));
+      }
+    }));
     setAttachments((current) => [...current, ...added]);
     if (valid.length === incoming.length) notify(`${added.length} ${added.length === 1 ? 'source' : 'sources'} added to your research space.`);
   };
@@ -147,6 +176,25 @@ function App() {
     if (!connection.apiKey.trim()) return;
 
     try {
+      const enabledSources = sources.filter((source) => source.enabled);
+      if (settings.documentSearch && enabledSources.length > 0) {
+        const ragResponse = await fetch(`${RAG_API}/api/query`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: content, temperature: settings.creativity,
+            provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), model: connection.model.trim(), embeddingModel: connection.embeddingModel.trim() },
+            history: (conversations.find((item) => item.id === conversationId)?.messages ?? []).filter((item) => !item.preview).slice(-8),
+          }),
+        });
+        const ragPayload = await ragResponse.json();
+        if (!ragResponse.ok) throw new Error(ragPayload.error || 'RAG request failed.');
+        const sourceLines = (ragPayload.sources || []).map((source: { id: string; title: string; chunk: number }) => `[${source.id}] ${source.title}, chunk ${source.chunk}`).join('\n');
+        const groundedAnswer = ragPayload.answer + (sourceLines ? '\n\nSources:\n' + sourceLines : '');
+        setConversations((current) => current.map((conversation) => conversation.id === conversationId
+          ? { ...conversation, messages: conversation.messages.map((item) => item.id === assistantId ? { ...item, content: groundedAnswer } : item) }
+          : conversation));
+        return;
+      }
       const baseUrl = connection.baseUrl.trim().replace(/\/+$/, '');
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
