@@ -116,7 +116,6 @@ function App() {
     if (valid.length < incoming.length) notify('Skipped unsupported files. Use TXT, MD, CSV, JSON, HTML or XML (max 25 MB).');
     if (!valid.length) return;
     for (const file of valid) {
-      const localId = `source-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
         const response = await fetch(`${RAG_API}/api/ingest`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
