@@ -1,55 +1,29 @@
-# Axiom — RAG Science Companion
+# Axiom — Private RAG Science Companion
 
-A responsive React/TypeScript research workspace with a local Node.js retrieval-augmented generation (RAG) service.
+A responsive React/TypeScript research workspace with a complete in-app retrieval-augmented generation (RAG) engine. It runs in the browser, the Android APK, and the Windows desktop build without a separate server.
 
-## Working RAG pipeline
+## What works
 
-- Ingest TXT, Markdown, CSV, JSON, HTML and XML files (25 MB per file).
-- Normalize text and split it into overlapping, paragraph-aware chunks.
-- Persist document metadata, chunks and embeddings in a local JSON knowledge store.
-- Generate vectors through a configurable OpenAI-compatible embeddings endpoint.
-- Retrieve with cosine similarity plus lexical relevance; keyword retrieval remains available when no embedding model is configured.
-- Restrict retrieval to enabled sources, rank the best passages, and provide those passages to the chat model.
-- Ask the chat model to ground claims in evidence and cite retrieved passages as [S1], [S2], etc.
-- Remove indexed documents from the knowledge store through the Research space.
+- **Document ingestion:** add PDF, DOCX, TXT, Markdown, CSV, JSON, XML, and HTML files (up to 25 MB each). PDF text is read with pdf.js and DOCX text with Mammoth, both loaded from CDN on demand.
+- **Vector indexing:** text is cleaned, split into overlapping paragraph-aware chunks (~1,400 characters with 180-character overlap), embedded with OpenAI `text-embedding-3-small`, and stored in IndexedDB (`axiom-rag-engine`). Each source shows live indexing progress and its chunk count, and can be enabled, disabled, or removed.
+- **Semantic retrieval:** each question is embedded and ranked against all chunks from enabled sources with cosine similarity. The top 6 passages are retrieved for normal questions and up to 12 in Deep research mode.
+- **Grounded answers:** retrieved passages are sent to OpenAI's Responses API (`gpt-4o-mini`, `gpt-4.1-mini`, or `gpt-4.1`) with instructions to answer only from evidence when relevant and flag missing information.
+- **Optional live web search:** when enabled, the Responses API `web_search_preview` tool supplements document evidence, and web citations are listed separately from local document excerpts.
+- **Citations:** answers list retrieved document excerpts with their source name, excerpt number, and similarity match, plus any web sources returned by OpenAI.
+- **Persistence:** settings, conversations, the API key, and source metadata are stored in `localStorage` on the device. Vector chunks live in IndexedDB.
 
-## Start locally
+## Add your API key
 
-Use two terminals:
+Open **Agent settings** (gear icon in the header, sidebar, or the onboarding banner) and paste an OpenAI API key. Use **Test connection** to verify it with OpenAI, then save. The key is stored only on this device and sent only to `https://api.openai.com`.
+
+## Run locally
 
 ```bash
 npm ci
-npm run server
-```
-
-In the second terminal:
-
-```bash
 npm run dev
 ```
 
-The RAG API listens on `http://127.0.0.1:8787`; the Vite app normally runs on `http://localhost:5173`. The API binds to loopback by default and stores its index in `backend/data/knowledge.json`.
-
-For a different API address, set `VITE_RAG_API_URL` at build time. For a non-default frontend origin, set `RAG_CORS_ORIGIN` for the server. Do not expose the unauthenticated local API to a public network. A public deployment needs authentication, HTTPS, rate limits, request validation and a production database.
-
-## Configure an AI provider
-
-Open **Agent settings** and configure:
-
-- API base URL
-- Chat model ID
-- Embedding model ID (for example, `text-embedding-3-small`)
-- API key
-
-The provider must expose OpenAI-compatible `/chat/completions` and, for semantic retrieval, `/embeddings` endpoints. Without an embedding model/key, ingestion and keyword retrieval still work, but vector search is unavailable. The key is held in app memory and passed to the local RAG service for provider requests; it is not stored in the knowledge index.
-
-## Current extraction boundary
-
-This implementation currently extracts text from TXT, MD, CSV, JSON, HTML, HTM and XML. PDF, DOCX, PPTX, OCR, scanned images, tables embedded in office documents, and audio/video transcription are not implemented in this version; those files are rejected rather than silently indexed as empty text.
-
-The local store is a JSON file intended for a single-user development setup, not concurrent multi-user production. For production, replace it with a transactional database/vector store and add authentication, per-user isolation, background ingestion, backups, observability and deletion guarantees.
-
-## Production web build
+Build the production web app:
 
 ```bash
 npm run build
@@ -57,12 +31,17 @@ npm run build
 
 ## Android APK
 
-The **Build Android APK** GitHub Actions workflow builds the web app, packages it with Capacitor, and publishes an installable debug APK as both a workflow artifact and the `android-latest` prerelease.
+The **Build Android APK** workflow builds the web app, packages it with Capacitor, and publishes the debug APK as the `android-latest` prerelease and as a workflow artifact.
 
-Open the [Actions workflow](https://github.com/coder6573-eng/RAG-AI-DEMO/actions/workflows/android-apk.yml) to view runs and download `Axiom-debug.apk`.
+Download the latest APK: [Axiom-debug.apk](https://github.com/coder6573-eng/RAG-AI-DEMO/releases/download/android-latest/Axiom-debug.apk)
 
-The APK needs a reachable RAG server. A server running on a laptop is not automatically reachable as `127.0.0.1` from an Android device; configure `VITE_RAG_API_URL` to the server's reachable address and secure that deployment before exposing it.
+The APK runs the full RAG pipeline on-device: add your OpenAI API key in Agent settings, add documents, and start asking questions. No backend server is required.
 
 ## Windows EXE
 
-The **Build Windows EXE** GitHub Actions workflow packages Axiom as a Windows x64 installer. The installer is uploaded as the `Axiom-Windows-EXE` workflow artifact and published in the `windows-latest` prerelease.
+The **Build Windows EXE** workflow packages Axiom with Electron and publishes the installer in the `windows-latest` prerelease and as a workflow artifact.
+
+## Notes
+
+- This is a single-user, on-device setup. The API key is stored locally in `localStorage`; anyone with access to the unlocked device can use it. Use a restricted OpenAI project key and do not share the device while a key is saved.
+- `backend/` contains an older optional local Node RAG service kept for reference; the app UI does not depend on it.
