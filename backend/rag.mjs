@@ -90,7 +90,10 @@ function cosine(a, b) {
 export async function ingestDocument(input, provider) {
   const parts = splitText(input.text);
   if (!parts.length) throw new Error('No usable text was found in this document.');
-  const vectors = await embed(parts, provider);
+  let vectors = null;
+  let embeddingWarning = '';
+  try { vectors = await embed(parts, provider); }
+  catch (error) { embeddingWarning = error.message; }
   const db = await load();
   const id = randomUUID();
   const createdAt = new Date().toISOString();
@@ -99,11 +102,11 @@ export async function ingestDocument(input, provider) {
   db.chunks = db.chunks.filter(item => item.documentId !== id && item.name !== doc.name);
   parts.forEach((content, index) => db.chunks.push({
     id: randomUUID(), documentId: id, name: doc.name, index, content,
-    embedding: vectors?.[index] || null,
+    embedding: vectors?.[index] || null, embeddingModel: vectors ? provider.embeddingModel : null,
   }));
   db.documents.push(doc);
   await save(db);
-  return { document: doc, chunkCount: parts.length, embedded: Boolean(vectors), message: vectors ? 'Document indexed with vector embeddings.' : 'Document indexed with lexical search. Add an embedding model to enable semantic vector retrieval.' };
+  return { document: doc, chunkCount: parts.length, embedded: Boolean(vectors), message: vectors ? 'Document indexed with vector embeddings.' : (embeddingWarning ? 'Document indexed with keyword search; embeddings unavailable: ' + embeddingWarning : 'Document indexed with lexical search. Add an embedding model to enable semantic vector retrieval.') };
 }
 
 export async function retrieve(input) {
@@ -112,11 +115,12 @@ export async function retrieve(input) {
   const availableChunks = selectedIds ? db.chunks.filter(chunk => selectedIds.has(chunk.documentId)) : db.chunks;
   if (!availableChunks.length) return { answer: 'No indexed documents yet. Add a text-based source in the Research space first.', sources: [], retrieved: 0 };
   const provider = input.provider || {};
-  const queryVector = await embed([input.query], provider).then(v => v?.[0] || null);
+  let queryVector = null;
+  try { queryVector = await embed([input.query], provider).then(v => v?.[0] || null); } catch { queryVector = null; }
   const ranked = availableChunks.map(chunk => {
-    const semantic = queryVector && chunk.embedding ? cosine(queryVector, chunk.embedding) : 0;
+    const semantic = queryVector && chunk.embedding && chunk.embeddingModel === provider.embeddingModel ? cosine(queryVector, chunk.embedding) : 0;
     const lexical = lexicalScore(input.query, chunk.content);
-    const score = queryVector && chunk.embedding ? semantic * 0.78 + lexical * 0.22 : lexical;
+    const score = queryVector && chunk.embedding && chunk.embeddingModel === provider.embeddingModel ? semantic * 0.78 + lexical * 0.22 : lexical;
     return { ...chunk, score, semantic, lexical };
   }).filter(item => item.score > 0.005).sort((a, b) => b.score - a.score).slice(0, TOP_K);
 
