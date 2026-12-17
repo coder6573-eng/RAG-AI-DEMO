@@ -69,7 +69,7 @@ export function ContextPanel({
             hidden
             multiple
             ref={fileRef}
-            accept=".pdf,.txt,.md,.doc,.docx,.csv,.ppt,.pptx"
+            accept=".txt,.md,.csv,.json,.html,.htm,.xml"
             onChange={(event) => {
               if (event.target.files) onFiles(event.target.files);
               event.target.value = '';
@@ -89,7 +89,7 @@ export function ContextPanel({
           </div>
           <button className="add-source-button" onClick={() => fileRef.current?.click()}>
             <UploadCloud size={17} />
-            <span><strong>Add a source</strong><small>PDF, DOCX, TXT, CSV up to 25 MB</small></span>
+            <span><strong>Add a source</strong><small>TXT, MD, CSV, JSON, HTML up to 25 MB</small></span>
             <Plus size={15} />
           </button>
         </section>
