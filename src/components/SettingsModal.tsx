@@ -42,6 +42,7 @@ export function SettingsModal({ settings, connection, onSave, onClose }: Setting
             <div className="api-fields">
               <label>API base URL<input value={connectionDraft.baseUrl} onChange={(event) => updateConnection('baseUrl', event.target.value)} placeholder="https://api.openai.com/v1" autoComplete="url" /></label>
               <label>Model name<input value={connectionDraft.model} onChange={(event) => updateConnection('model', event.target.value)} placeholder="gpt-4o-mini" /></label>
+              <label>Embedding model<input value={connectionDraft.embeddingModel} onChange={(event) => updateConnection("embeddingModel", event.target.value)} placeholder="text-embedding-3-small" /></label>
               <label className="api-key-field">API key
                 <span className="api-key-input"><input type={showKey ? 'text' : 'password'} value={connectionDraft.apiKey} onChange={(event) => updateConnection('apiKey', event.target.value)} placeholder="Paste your provider API key" autoComplete="off" spellCheck={false} /><button type="button" onClick={() => setShowKey((value) => !value)} aria-label={showKey ? 'Hide API key' : 'Show API key'}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></span>
               </label>
