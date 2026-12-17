@@ -98,7 +98,7 @@ export function Composer({
               type="file"
               hidden
               multiple
-              accept=".pdf,.txt,.md,.doc,.docx,.csv,.ppt,.pptx"
+              accept=".txt,.md,.csv,.json,.html,.htm,.xml"
               onChange={(event) => {
                 if (event.target.files) onFiles(event.target.files);
                 event.target.value = '';
