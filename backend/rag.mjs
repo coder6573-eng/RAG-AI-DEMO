@@ -53,8 +53,15 @@ async function providerRequest(provider, endpoint, payload) {
 
 async function embed(texts, provider) {
   if (!provider?.apiKey || !provider?.embeddingModel) return null;
-  const result = await providerRequest(provider, 'embeddings', { model: provider.embeddingModel, input: texts });
-  return result?.data?.map(item => item.embedding) || null;
+  const output = [];
+  for (let offset = 0; offset < texts.length; offset += 64) {
+    const batch = texts.slice(offset, offset + 64);
+    const result = await providerRequest(provider, 'embeddings', { model: provider.embeddingModel, input: batch });
+    const vectors = result?.data?.sort((a, b) => a.index - b.index).map(item => item.embedding);
+    if (!vectors || vectors.length !== batch.length) throw new Error('The embedding provider returned an incomplete vector batch.');
+    output.push(...vectors);
+  }
+  return output;
 }
 
 function terms(text) {
@@ -101,10 +108,12 @@ export async function ingestDocument(input, provider) {
 
 export async function retrieve(input) {
   const db = await load();
-  if (!db.chunks.length) return { answer: 'No indexed documents yet. Add a text-based source in the Research space first.', sources: [], retrieved: 0 };
+  const selectedIds = Array.isArray(input.documentIds) ? new Set(input.documentIds) : null;
+  const availableChunks = selectedIds ? db.chunks.filter(chunk => selectedIds.has(chunk.documentId)) : db.chunks;
+  if (!availableChunks.length) return { answer: 'No indexed documents yet. Add a text-based source in the Research space first.', sources: [], retrieved: 0 };
   const provider = input.provider || {};
   const queryVector = await embed([input.query], provider).then(v => v?.[0] || null);
-  const ranked = db.chunks.map(chunk => {
+  const ranked = availableChunks.map(chunk => {
     const semantic = queryVector && chunk.embedding ? cosine(queryVector, chunk.embedding) : 0;
     const lexical = lexicalScore(input.query, chunk.content);
     const score = queryVector && chunk.embedding ? semantic * 0.78 + lexical * 0.22 : lexical;
