@@ -48,7 +48,7 @@ export function SettingsModal({ settings, connection, onSave, onClose }: Setting
               </label>
             </div>
             <p className="field-help">Works with providers that support the OpenAI-compatible chat completions API. Use the provider’s exact base URL and model ID.</p>
-            <p className="api-security-note"><PlugZap size={13} /> Your key is kept in app memory only and is not saved to browser storage. It is sent directly to the API provider when you chat. Do not use a key you cannot afford to expose on this device.</p>
+            <p className="api-security-note"><PlugZap size={13} /> Your key stays in app memory and is sent through the local RAG service to your configured provider. Do not expose or share this device while a key is active.</p>
           </section>
 
           <section className="modal-section">
@@ -81,14 +81,14 @@ export function SettingsModal({ settings, connection, onSave, onClose }: Setting
           </section>
 
           <section className="modal-section modal-toggles">
-            <div><span><strong>Ground answers in sources</strong><small>Document retrieval will be added as a separate RAG engine.</small></span><button className={`toggle ${draft.documentSearch ? 'on' : ''}`} role="switch" aria-checked={draft.documentSearch} onClick={() => setDraft({ ...draft, documentSearch: !draft.documentSearch })}><span /></button></div>
+            <div><span><strong>Ground answers in sources</strong><small>Index uploaded text files and retrieve relevant passages.</small></span><button className={`toggle ${draft.documentSearch ? 'on' : ''}`} role="switch" aria-checked={draft.documentSearch} onClick={() => setDraft({ ...draft, documentSearch: !draft.documentSearch })}><span /></button></div>
             <div><span><strong>Allow live web search</strong><small>Web search needs a search provider integration.</small></span><button className={`toggle ${draft.webSearch ? 'on' : ''}`} role="switch" aria-checked={draft.webSearch} onClick={() => setDraft({ ...draft, webSearch: !draft.webSearch })}><span /></button></div>
             <div><span><strong>Include inline citations</strong><small>Show citations when the connected engine supplies them.</small></span><button className={`toggle ${draft.citations ? 'on' : ''}`} role="switch" aria-checked={draft.citations} onClick={() => setDraft({ ...draft, citations: !draft.citations })}><span /></button></div>
           </section>
         </div>
 
         <footer className="modal-footer">
-          <button className="reset-button" onClick={() => { setDraft(defaultSettings); setConnectionDraft({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' }); }}><RotateCcw size={15} /> Reset defaults</button>
+          <button className="reset-button" onClick={() => { setDraft(defaultSettings); setConnectionDraft({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '', embeddingModel: 'text-embedding-3-small' }); }}><RotateCcw size={15} /> Reset defaults</button>
           <div><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" onClick={() => onSave(draft, connectionDraft)}><Check size={16} /> Save changes</button></div>
         </footer>
       </section>
