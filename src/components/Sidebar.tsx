@@ -97,9 +97,19 @@ export function Sidebar({
         })}
         {filtered.length === 0 && (
           <div className="empty-search">
-            <Search size={20} />
-            <p>No conversations found</p>
-            <span>Try a different search term.</span>
+            {conversations.length === 0 ? (
+              <>
+                <MessageSquareText size={20} />
+                <p>No explorations yet</p>
+                <span>Ask a question to start your research log.</span>
+              </>
+            ) : (
+              <>
+                <Search size={20} />
+                <p>No conversations found</p>
+                <span>Try a different search term.</span>
+              </>
+            )}
           </div>
         )}
       </div>

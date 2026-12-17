@@ -111,7 +111,7 @@ function AssistantMessage({ message, onNotify }: { message: Message; onNotify: (
         <AnswerBody content={message.content} />
         {message.citations && message.citations.length > 0 && (
           <div className="citation-block">
-            <div className="citation-heading"><FileText size={14} /> Evidence used</div>
+            <div className="citation-heading"><FileText size={14} /> Retrieved evidence</div>
             <div className="citation-list">
               {message.citations.map((citation, index) => (
                 <CitationCard citation={citation} index={index} key={`${citation.title}-${index}`} />
