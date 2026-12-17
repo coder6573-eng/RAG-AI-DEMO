@@ -170,6 +170,7 @@ function App() {
           body: JSON.stringify({
             query: content, temperature: settings.creativity,
             provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), model: connection.model.trim(), embeddingModel: connection.embeddingModel.trim() },
+            documentIds: enabledSources.map((source) => source.id),
             history: (conversations.find((item) => item.id === conversationId)?.messages ?? []).filter((item) => !item.preview).slice(-8),
           }),
         });
