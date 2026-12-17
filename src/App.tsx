@@ -94,26 +94,15 @@ function App() {
     setAttachments([]);
   };
 
-  const handleFiles = (fileList: FileList | File[]) => {
+  const handleFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
-    const valid = incoming.filter((file) => file.size <= 25 * 1024 * 1024);
-    if (valid.length < incoming.length) notify('Some files were skipped. The maximum file size is 25 MB.');
+    const supported = new Set(['txt', 'md', 'csv', 'json', 'html', 'htm', 'xml']);
+    const valid = incoming.filter((file) => file.size <= 25 * 1024 * 1024 && supported.has(file.name.split('.').pop()?.toLowerCase() || ''));
+    if (valid.length < incoming.length) notify('Skipped unsupported files. Use TXT, MD, CSV, JSON, HTML or XML (max 25 MB).');
     if (!valid.length) return;
-
-    const added = valid.map((file, index): Source => ({
-      id: `source-${Date.now()}-${index}`,
-      name: file.name,
-      size: formatFileSize(file.size),
-      kind: file.name.split('.').pop()?.toUpperCase() || 'FILE',
-      enabled: true,
-    }));
-    setSources((current) => [...added, ...current]);
-    void Promise.all(valid.map(async (file, index) => {
+    for (const file of valid) {
+      const localId = `source-${Date.now()}-${Math.random().toString(36).slice(2)}`;
       try {
-        const extension = file.name.split('.').pop()?.toLowerCase();
-        if (!['txt', 'md', 'csv', 'json', 'html', 'htm', 'xml'].includes(extension || '')) {
-          throw new Error('This build indexes TXT, MD, CSV, JSON, HTML and XML files. PDF/DOCX extraction is not enabled yet.');
-        }
         const response = await fetch(`${RAG_API}/api/ingest`, {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -123,19 +112,17 @@ function App() {
         });
         const payload = await response.json();
         if (!response.ok) throw new Error(payload.error || 'Document indexing failed.');
-        const localId = added[index].id;
-        setSources((current) => current.map((item) => item.id === localId ? { ...item, id: payload.document.id } : item));
-        setAttachments((current) => current.map((item) => item.id === localId ? { ...item, id: payload.document.id } : item));
-        notify(`${file.name} indexed: ${payload.chunkCount} chunks${payload.embedded ? ' with vector embeddings.' : ' with keyword retrieval.'}`);
+        const added: Source = {
+          id: payload.document.id, name: file.name, size: formatFileSize(file.size),
+          kind: file.name.split('.').pop()?.toUpperCase() || 'TEXT', enabled: true,
+        };
+        setSources((current) => [added, ...current.filter((item) => item.name !== file.name)]);
+        setAttachments((current) => [added, ...current]);
+        notify(`${file.name}: indexed ${payload.chunkCount} chunks ${payload.embedded ? 'with embeddings.' : 'using keyword retrieval.'}`);
       } catch (error) {
         notify(error instanceof Error ? error.message : `Could not index ${file.name}.`);
-        const localId = added[index].id;
-        setSources((current) => current.filter((item) => item.id !== localId));
-        setAttachments((current) => current.filter((item) => item.id !== localId));
       }
-    }));
-    setAttachments((current) => [...current, ...added]);
-    if (valid.length === incoming.length) notify(`${added.length} ${added.length === 1 ? 'source' : 'sources'} added to your research space.`);
+    }
   };
 
   const sendMessage = async () => {
@@ -173,7 +160,7 @@ function App() {
     setDraft('');
     setAttachments([]);
 
-    if (!connection.apiKey.trim()) return;
+    if (!connection.apiKey.trim() && !(settings.documentSearch && sources.some((source) => source.enabled))) return;
 
     try {
       const enabledSources = sources.filter((source) => source.enabled);
