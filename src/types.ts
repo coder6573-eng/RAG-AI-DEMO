@@ -1,15 +1,23 @@
+export type SourceStatus = 'idle' | 'indexing' | 'ready' | 'error';
+
 export type Source = {
   id: string;
   name: string;
   size: string;
   kind: string;
   enabled: boolean;
+  status: SourceStatus;
+  chunkCount?: number;
+  progress?: number;
+  error?: string;
 };
 
 export type Citation = {
   title: string;
   publisher: string;
-  url: string;
+  url?: string;
+  sourceId?: string;
+  excerpt?: string;
 };
 
 export type Message = {
@@ -19,6 +27,7 @@ export type Message = {
   bullets?: string[];
   citations?: Citation[];
   preview?: boolean;
+  pending?: boolean;
 };
 
 export type Conversation = {
@@ -35,11 +44,7 @@ export type AgentSettings = {
   webSearch: boolean;
   documentSearch: boolean;
   citations: boolean;
-};
-
-export type AIConnection = {
-  baseUrl: string;
-  model: string;
   apiKey: string;
-  embeddingModel: string;
+  model: string;
+  deepResearch: boolean;
 };
