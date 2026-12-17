@@ -58,6 +58,21 @@ function App() {
   }, [toast]);
 
   useEffect(() => {
+    let cancelled = false;
+    fetch(`${RAG_API}/api/documents`)
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error('RAG service unavailable')))
+      .then((payload) => {
+        if (cancelled || !Array.isArray(payload.documents)) return;
+        setSources(payload.documents.map((document: { id: string; name: string; characters: number }) => ({
+          id: document.id, name: document.name, size: `${document.characters.toLocaleString()} chars`,
+          kind: document.name.split('.').pop()?.toUpperCase() || 'TEXT', enabled: true,
+        })));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
+
+  useEffect(() => {
     const handleKeyboard = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
@@ -136,9 +151,7 @@ function App() {
     const pendingMessage: Message = {
       id: assistantId,
       role: 'assistant',
-      content: connection.apiKey.trim()
-        ? 'Axiom is thinking…'
-        : 'Connect an API in Agent settings to enable live AI responses. Your chat interface is ready, but no AI provider is connected yet.',
+      content: connection.apiKey.trim() ? 'Axiom is thinking…' : (settings.documentSearch && sources.some((source) => source.enabled) ? 'Searching your knowledge base…' : 'Connect an AI provider in Agent settings to enable live responses.'),
     };
 
     if (activeConversation) {
