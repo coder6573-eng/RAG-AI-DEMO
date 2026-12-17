@@ -24,10 +24,9 @@ export type Message = {
   id: string;
   role: 'user' | 'assistant';
   content: string;
-  bullets?: string[];
   citations?: Citation[];
-  preview?: boolean;
   pending?: boolean;
+  error?: boolean;
 };
 
 export type Conversation = {

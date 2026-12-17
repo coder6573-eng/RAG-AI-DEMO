@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Maximize2,
@@ -17,16 +17,48 @@ import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { Welcome } from './components/Welcome';
 import { defaultSettings, initialConversations, initialSources } from './data';
-import type { AgentSettings, Conversation, Message, Source, AIConnection } from './types';
+import { deleteIndexedSource, generateAnswer, indexDocument, retrieveChunks } from './services/ragEngine';
+import type { AgentSettings, Conversation, Message, Source } from './types';
 
-const defaultConnection: AIConnection = {
-  baseUrl: 'https://api.openai.com/v1',
-  model: 'gpt-4o-mini',
-  apiKey: '',
-  embeddingModel: 'text-embedding-3-small',
+const STORAGE = {
+  settings: 'axiom-settings-v2',
+  sources: 'axiom-sources-v2',
+  conversations: 'axiom-conversations-v2',
 };
 
-const RAG_API = import.meta.env.VITE_RAG_API_URL || 'http://127.0.0.1:8787';
+const SUPPORTED = new Set(['pdf', 'docx', 'txt', 'md', 'csv', 'json', 'xml', 'html', 'htm']);
+
+function loadStored<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) as T : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function loadSources(): Source[] {
+  return loadStored<Source[]>(STORAGE.sources, initialSources)
+    .filter((source) => source.status === 'ready')
+    .map((source) => ({
+      ...source,
+      progress: undefined,
+      error: undefined,
+    }));
+}
+
+function loadConversations(): Conversation[] {
+  return loadStored<Conversation[]>(STORAGE.conversations, initialConversations)
+    .map((conversation) => ({
+      ...conversation,
+      messages: conversation.messages.filter((message) => !message.pending),
+    }))
+    .filter((conversation) => conversation.messages.length > 0);
+}
+
+function loadSettings(): AgentSettings {
+  return { ...defaultSettings, ...loadStored<Partial<AgentSettings>>(STORAGE.settings, {}) };
+}
 
 const formatFileSize = (bytes: number) => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -34,43 +66,48 @@ const formatFileSize = (bytes: number) => {
 };
 
 function App() {
-  const [conversations, setConversations] = useState<Conversation[]>(initialConversations);
+  const [conversations, setConversations] = useState<Conversation[]>(loadConversations);
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [sources, setSources] = useState<Source[]>(initialSources);
+  const [sources, setSources] = useState<Source[]>(loadSources);
   const [attachments, setAttachments] = useState<Source[]>([]);
-  const [settings, setSettings] = useState<AgentSettings>(defaultSettings);
-  const [connection, setConnection] = useState<AIConnection>(defaultConnection);
+  const [settings, setSettings] = useState<AgentSettings>(loadSettings);
   const [draft, setDraft] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(() => window.innerWidth > 1180);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [immersive, setImmersive] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [isSending, setIsSending] = useState(false);
   const [toast, setToast] = useState<{ message: string; id: number } | null>(null);
 
   const activeConversation = conversations.find((item) => item.id === activeId) ?? null;
+  const readySources = useMemo(() => sources.filter((source) => source.status === 'ready'), [sources]);
   const notify = useCallback((message: string) => setToast({ message, id: Date.now() }), []);
 
   useEffect(() => {
-    if (!toast) return;
-    const timeout = window.setTimeout(() => setToast(null), 3200);
-    return () => window.clearTimeout(timeout);
-  }, [toast]);
+    localStorage.setItem(STORAGE.settings, JSON.stringify(settings));
+  }, [settings]);
 
   useEffect(() => {
-    let cancelled = false;
-    fetch(`${RAG_API}/api/documents`)
-      .then((response) => response.ok ? response.json() : Promise.reject(new Error('RAG service unavailable')))
-      .then((payload) => {
-        if (cancelled || !Array.isArray(payload.documents)) return;
-        setSources(payload.documents.map((document: { id: string; name: string; characters: number }) => ({
-          id: document.id, name: document.name, size: `${document.characters.toLocaleString()} chars`,
-          kind: document.name.split('.').pop()?.toUpperCase() || 'TEXT', enabled: true,
-        })));
-      })
-      .catch(() => undefined);
-    return () => { cancelled = true; };
-  }, []);
+    localStorage.setItem(STORAGE.sources, JSON.stringify(sources.map((source) => ({
+      ...source,
+      progress: undefined,
+    }))));
+  }, [sources]);
+
+  useEffect(() => {
+    const persisted = conversations.map((conversation) => ({
+      ...conversation,
+      messages: conversation.messages.filter((message) => !message.pending),
+    })).filter((conversation) => conversation.messages.length > 0);
+    localStorage.setItem(STORAGE.conversations, JSON.stringify(persisted));
+  }, [conversations]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timeout = window.setTimeout(() => setToast(null), 3800);
+    return () => window.clearTimeout(timeout);
+  }, [toast]);
 
   useEffect(() => {
     const handleKeyboard = (event: KeyboardEvent) => {
@@ -111,46 +148,74 @@ function App() {
 
   const handleFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
-    const supported = new Set(['txt', 'md', 'csv', 'json', 'html', 'htm', 'xml']);
-    const valid = incoming.filter((file) => file.size <= 25 * 1024 * 1024 && supported.has(file.name.split('.').pop()?.toLowerCase() || ''));
-    if (valid.length < incoming.length) notify('Skipped unsupported files. Use TXT, MD, CSV, JSON, HTML or XML (max 25 MB).');
-    if (!valid.length) return;
-    for (const file of valid) {
+    const withinSize = incoming.filter((file) => file.size <= 25 * 1024 * 1024);
+    const supported = withinSize.filter((file) => (
+      SUPPORTED.has(file.name.split('.').pop()?.toLowerCase() || '')
+    ));
+    if (withinSize.length < incoming.length) {
+      notify('Some files were skipped because the maximum file size is 25 MB.');
+    }
+    if (supported.length < withinSize.length) {
+      notify('Some files were skipped. Use PDF, DOCX, TXT, MD, CSV, JSON, or HTML.');
+    }
+    if (!supported.length) return;
+    if (!settings.apiKey.trim()) {
+      setSettingsOpen(true);
+      notify('Add and test your OpenAI API key before indexing documents.');
+      return;
+    }
+
+    for (const file of supported) {
+      const timestamp = Date.now();
+      const source: Source = {
+        id: `source-${timestamp}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name,
+        size: formatFileSize(file.size),
+        kind: file.name.split('.').pop()?.toUpperCase() || 'FILE',
+        enabled: true,
+        status: 'indexing',
+        progress: 0,
+      };
+      setSources((current) => [source, ...current]);
+
       try {
-        const response = await fetch(`${RAG_API}/api/ingest`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            name: file.name, text: await file.text(),
-            provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), embeddingModel: connection.embeddingModel.trim() },
-          }),
+        const chunkCount = await indexDocument(file, source, settings.apiKey, (progress) => {
+          setSources((current) => current.map((item) => (
+            item.id === source.id ? { ...item, progress } : item
+          )));
         });
-        const payload = await response.json();
-        if (!response.ok) throw new Error(payload.error || 'Document indexing failed.');
-        const added: Source = {
-          id: payload.document.id, name: file.name, size: formatFileSize(file.size),
-          kind: file.name.split('.').pop()?.toUpperCase() || 'TEXT', enabled: true,
-        };
-        setSources((current) => [added, ...current.filter((item) => item.name !== file.name)]);
-        setAttachments((current) => [added, ...current]);
-        notify(`${file.name}: indexed ${payload.chunkCount} chunks ${payload.embedded ? 'with embeddings.' : 'using keyword retrieval.'}`);
+        const readySource: Source = { ...source, status: 'ready', progress: 100, chunkCount };
+        setSources((current) => current.map((item) => item.id === source.id ? readySource : item));
+        setAttachments((current) => [...current, readySource]);
+        notify(`${file.name} indexed into ${chunkCount} searchable chunks.`);
       } catch (error) {
-        notify(error instanceof Error ? error.message : `Could not index ${file.name}.`);
+        const message = error instanceof Error ? error.message : 'Indexing failed.';
+        setSources((current) => current.map((item) => (
+          item.id === source.id ? { ...item, status: 'error', progress: undefined, error: message } : item
+        )));
+        notify(`${file.name}: ${message}`);
       }
     }
   };
 
   const sendMessage = async () => {
     const content = draft.trim();
-    if (!content) return;
+    if (!content || isSending) return;
+    if (!settings.apiKey.trim()) {
+      setSettingsOpen(true);
+      notify('Connect your OpenAI API key to start researching.');
+      return;
+    }
 
     const timestamp = Date.now();
+    const pendingId = `assistant-${timestamp}`;
     const conversationId = activeConversation?.id ?? `exploration-${timestamp}`;
-    const assistantId = `assistant-${timestamp}`;
     const userMessage: Message = { id: `user-${timestamp}`, role: 'user', content };
     const pendingMessage: Message = {
-      id: assistantId,
+      id: pendingId,
       role: 'assistant',
-      content: connection.apiKey.trim() ? 'Axiom is thinking…' : (settings.documentSearch && sources.some((source) => source.enabled) ? 'Searching your knowledge base…' : 'Connect an AI provider in Agent settings to enable live responses.'),
+      content: 'Searching your sources and preparing an evidence-grounded answer',
+      pending: true,
     };
 
     if (activeConversation) {
@@ -160,7 +225,7 @@ function App() {
           : conversation
       )));
     } else {
-      const title = content.length > 36 ? `${content.slice(0, 36).trim()}…` : content;
+      const title = content.length > 42 ? `${content.slice(0, 42).trim()}…` : content;
       setConversations((current) => [{
         id: conversationId,
         title,
@@ -169,71 +234,60 @@ function App() {
       }, ...current]);
       setActiveId(conversationId);
     }
+
     setDraft('');
     setAttachments([]);
-
-    if (!connection.apiKey.trim() && !(settings.documentSearch && sources.some((source) => source.enabled))) return;
+    setIsSending(true);
 
     try {
-      const enabledSources = sources.filter((source) => source.enabled);
-      if (settings.documentSearch && enabledSources.length > 0) {
-        const ragResponse = await fetch(`${RAG_API}/api/query`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            query: content, temperature: settings.creativity,
-            provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), model: connection.model.trim(), embeddingModel: connection.embeddingModel.trim() },
-            documentIds: enabledSources.map((source) => source.id),
-            history: (conversations.find((item) => item.id === conversationId)?.messages ?? []).filter((item) => !item.preview).slice(-8),
-          }),
-        });
-        const ragPayload = await ragResponse.json();
-        if (!ragResponse.ok) throw new Error(ragPayload.error || 'RAG request failed.');
-        const sourceLines = (ragPayload.sources || []).map((source: { id: string; title: string; chunk: number }) => `[${source.id}] ${source.title}, chunk ${source.chunk}`).join('\n');
-        const groundedAnswer = ragPayload.answer + (sourceLines ? '\n\nSources:\n' + sourceLines : '');
-        setConversations((current) => current.map((conversation) => conversation.id === conversationId
-          ? { ...conversation, messages: conversation.messages.map((item) => item.id === assistantId ? { ...item, content: groundedAnswer } : item) }
-          : conversation));
-        return;
-      }
-      const baseUrl = connection.baseUrl.trim().replace(/\/+$/, '');
-      const response = await fetch(`${baseUrl}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${connection.apiKey.trim()}`,
-        },
-        body: JSON.stringify({
-          model: connection.model.trim(),
-          temperature: settings.creativity,
-          messages: [
-            { role: 'system', content: settings.systemPrompt },
-            ...((conversations.find((item) => item.id === conversationId)?.messages ?? [])
-              .filter((message) => !message.preview)
-              .slice(-12)
-              .map((message) => ({ role: message.role, content: message.content }))),
-            { role: 'user', content },
-          ],
-        }),
-      });
-      const payload = await response.json();
-      if (!response.ok) {
-        const detail = payload?.error?.message || `API request failed (HTTP ${response.status}).`;
-        throw new Error(detail);
-      }
-      const answer = payload?.choices?.[0]?.message?.content;
-      if (typeof answer !== 'string' || !answer.trim()) throw new Error('The provider returned an empty response.');
+      const sourceIds = settings.documentSearch
+        ? sources.filter((source) => source.enabled && source.status === 'ready').map((source) => source.id)
+        : [];
+      const chunks = await retrieveChunks(
+        content,
+        sourceIds,
+        settings.apiKey,
+        settings.deepResearch ? 12 : 6,
+      );
+      const answer = await generateAnswer(content, chunks, settings);
+      const assistantMessage: Message = {
+        id: pendingId,
+        role: 'assistant',
+        content: answer.content,
+        citations: answer.citations,
+      };
       setConversations((current) => current.map((conversation) => (
         conversation.id === conversationId
-          ? { ...conversation, messages: conversation.messages.map((message) => message.id === assistantId ? { ...message, content: answer.trim() } : message) }
+          ? {
+            ...conversation,
+            messages: conversation.messages.map((message) => (
+              message.id === pendingId ? assistantMessage : message
+            )),
+          }
           : conversation
       )));
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not reach the AI provider.';
+      const message = error instanceof Error ? error.message : 'The research request failed.';
       setConversations((current) => current.map((conversation) => (
         conversation.id === conversationId
-          ? { ...conversation, messages: conversation.messages.map((item) => item.id === assistantId ? { ...item, content: `Connection error: ${message} Check the API endpoint, model name, key, and provider CORS support.` } : item) }
+          ? {
+            ...conversation,
+            messages: conversation.messages.map((item) => (
+              item.id === pendingId
+                ? {
+                  id: pendingId,
+                  role: 'assistant',
+                  content: `I could not complete that request. ${message}`,
+                  error: true,
+                }
+                : item
+            )),
+          }
           : conversation
       )));
+      notify(message);
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -246,25 +300,28 @@ function App() {
     }, 0);
   };
 
-  const toggleSetting = (key: 'webSearch' | 'documentSearch' | 'citations') => {
+  const toggleSetting = (key: 'webSearch' | 'documentSearch' | 'citations' | 'deepResearch') => {
     setSettings((current) => ({ ...current, [key]: !current[key] }));
   };
 
   const toggleSource = (id: string) => {
-    setSources((current) => current.map((source) => source.id === id ? { ...source, enabled: !source.enabled } : source));
+    setSources((current) => current.map((source) => (
+      source.id === id ? { ...source, enabled: !source.enabled } : source
+    )));
   };
 
   const removeSource = (id: string) => {
     setSources((current) => current.filter((source) => source.id !== id));
     setAttachments((current) => current.filter((source) => source.id !== id));
+    void deleteIndexedSource(id).catch(() => undefined);
   };
 
   const shareConversation = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
-      notify(activeConversation ? 'Conversation link copied to your clipboard.' : 'Workspace link copied to your clipboard.');
+      notify(activeConversation ? 'Conversation link copied.' : 'Workspace link copied.');
     } catch {
-      notify('Sharing is ready to connect to your backend.');
+      notify('Clipboard access is unavailable on this device.');
     }
   };
 
@@ -309,15 +366,20 @@ function App() {
         onDrop={(event) => {
           event.preventDefault();
           setDragging(false);
-          handleFiles(event.dataTransfer.files);
+          void handleFiles(event.dataTransfer.files);
         }}
       >
         <header className="main-header">
           <div className="main-header-left">
-            <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar"><Menu size={20} /></button>
+            <button className="icon-button mobile-menu" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar"><Menu size={21} /></button>
             <div className="header-title">
               <h2>{activeConversation?.title || 'New exploration'}</h2>
-              <span><i /> {connection.apiKey.trim() ? `AI connected · ${connection.model}` : 'Research workspace · AI not connected'}</span>
+              <span>
+                <i />
+                {readySources.length
+                  ? `${readySources.length} ${readySources.length === 1 ? 'source' : 'sources'} indexed`
+                  : 'Private RAG research workspace'}
+              </span>
             </div>
           </div>
           <div className="header-actions">
@@ -325,30 +387,43 @@ function App() {
               {immersive ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
               <span>{immersive ? 'Exit exhibition' : 'Exhibition mode'}</span>
             </button>
-            <button className="icon-button header-icon" onClick={shareConversation} aria-label="Share conversation" title="Share"><Share2 size={18} /></button>
-            <button className="icon-button header-icon" onClick={() => setSettingsOpen(true)} aria-label="Agent settings" title="Agent settings"><Settings2 size={18} /></button>
-            <button className={`icon-button header-icon context-toggle ${contextOpen ? 'active' : ''}`} onClick={() => setContextOpen((value) => !value)} aria-label="Toggle research space" title="Research space"><PanelRight size={19} /></button>
+            <button className="icon-button header-icon" onClick={shareConversation} aria-label="Share conversation" title="Share"><Share2 size={19} /></button>
+            <button className="icon-button header-icon" onClick={() => setSettingsOpen(true)} aria-label="Agent settings" title="Agent settings"><Settings2 size={19} /></button>
+            <button className={`icon-button header-icon context-toggle ${contextOpen ? 'active' : ''}`} onClick={() => setContextOpen((value) => !value)} aria-label="Toggle research space" title="Research space"><PanelRight size={20} /></button>
           </div>
         </header>
 
         <section className={`chat-scroll ${activeConversation ? 'has-messages' : ''}`}>
-          {activeConversation ? <ChatMessages messages={activeConversation.messages} onNotify={notify} /> : <Welcome onPrompt={handlePrompt} />}
+          {activeConversation
+            ? <ChatMessages messages={activeConversation.messages} onNotify={notify} />
+            : (
+              <Welcome
+                onPrompt={handlePrompt}
+                hasApiKey={Boolean(settings.apiKey)}
+                onConnectKey={() => setSettingsOpen(true)}
+              />
+            )}
         </section>
 
         <Composer
           draft={draft}
           attachments={attachments}
           webSearch={settings.webSearch}
+          deepResearch={settings.deepResearch}
+          model={settings.model}
+          busy={isSending}
           onDraftChange={setDraft}
-          onSubmit={sendMessage}
-          onFiles={handleFiles}
+          onSubmit={() => { void sendMessage(); }}
+          onFiles={(files) => { void handleFiles(files); }}
           onRemoveAttachment={(id) => setAttachments((current) => current.filter((file) => file.id !== id))}
           onToggleWeb={() => toggleSetting('webSearch')}
+          onToggleDeepResearch={() => toggleSetting('deepResearch')}
+          onModelChange={(model) => setSettings((current) => ({ ...current, model }))}
         />
 
         {dragging && (
           <div className="drop-overlay">
-            <div><span><UploadCloud size={30} /></span><h3>Add to your research space</h3><p>Drop PDFs, notes, documents, or data files here.</p></div>
+            <div><span><UploadCloud size={32} /></span><h3>Add to your research space</h3><p>Drop PDFs, DOCX files, notes, or data files to build your vector index.</p></div>
           </div>
         )}
       </main>
@@ -357,7 +432,7 @@ function App() {
         <ContextPanel
           sources={sources}
           settings={settings}
-          onFiles={handleFiles}
+          onFiles={(files) => { void handleFiles(files); }}
           onToggleSource={toggleSource}
           onRemoveSource={removeSource}
           onSettingToggle={toggleSetting}
@@ -370,22 +445,22 @@ function App() {
       {settingsOpen && (
         <SettingsModal
           settings={settings}
-          connection={connection}
           onClose={() => setSettingsOpen(false)}
-          onSave={(updated, updatedConnection) => {
+          onSave={(updated) => {
             setSettings(updated);
-            setConnection(updatedConnection);
             setSettingsOpen(false);
-            notify(updatedConnection.apiKey.trim() ? 'Settings saved. AI connection configured for this session.' : 'Agent settings saved. Add an API key to enable AI responses.');
+            notify(updated.apiKey.trim()
+              ? 'Settings saved. Your API key stays on this device.'
+              : 'Settings saved. Add an OpenAI API key to enable indexing and chat.');
           }}
         />
       )}
 
       {toast && (
         <div className="toast" key={toast.id} role="status">
-          <CheckCircle2 size={18} />
+          <CheckCircle2 size={19} />
           <span>{toast.message}</span>
-          <button onClick={() => setToast(null)} aria-label="Dismiss notification"><X size={15} /></button>
+          <button onClick={() => setToast(null)} aria-label="Dismiss notification"><X size={16} /></button>
         </div>
       )}
     </div>

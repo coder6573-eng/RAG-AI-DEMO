@@ -5,27 +5,28 @@ import {
   FileSearch,
   FlaskConical,
   Globe2,
-  Lightbulb,
+  KeyRound,
+  ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 
 const suggestions = [
   {
-    icon: Lightbulb,
-    title: 'Explain a concept',
-    prompt: 'How does quantum entanglement work?',
-    className: 'mint',
+    icon: FileSearch,
+    title: 'Summarize a source',
+    prompt: 'Summarize the key findings in my documents and list the most important supporting evidence.',
+    className: 'blue',
   },
   {
-    icon: FileSearch,
-    title: 'Explore a document',
-    prompt: 'Summarize the key findings in my research document.',
-    className: 'blue',
+    icon: BookOpen,
+    title: 'Compare evidence',
+    prompt: 'Compare the main arguments across my sources and explain where they agree or disagree.',
+    className: 'mint',
   },
   {
     icon: Globe2,
     title: 'Investigate a topic',
-    prompt: 'What are the latest breakthroughs in renewable energy?',
+    prompt: 'What are the most important recent advances in renewable energy?',
     className: 'amber',
   },
   {
@@ -38,9 +39,11 @@ const suggestions = [
 
 type WelcomeProps = {
   onPrompt: (prompt: string) => void;
+  hasApiKey: boolean;
+  onConnectKey: () => void;
 };
 
-export function Welcome({ onPrompt }: WelcomeProps) {
+export function Welcome({ onPrompt, hasApiKey, onConnectKey }: WelcomeProps) {
   return (
     <div className="welcome">
       <div className="welcome-orbit" aria-hidden="true">
@@ -50,11 +53,22 @@ export function Welcome({ onPrompt }: WelcomeProps) {
         <i className="orbit-dot orbit-dot-one" />
         <i className="orbit-dot orbit-dot-two" />
       </div>
-      <div className="welcome-eyebrow"><Sparkles size={13} /> A SPACE FOR CURIOUS MINDS</div>
-      <h1>What will we <span>discover</span> today?</h1>
+      <div className="welcome-eyebrow"><Sparkles size={13} /> PRIVATE RAG RESEARCH WORKSPACE</div>
+      <h1>Ask better questions of your <span>documents</span>.</h1>
       <p className="welcome-copy">
-        Ask big questions. Explore your documents. Find answers<br className="desktop-break" /> grounded in science and connected to the world.
+        Add PDFs, notes, or data files. Axiom splits them into passages, builds a vector index<br className="desktop-break" /> on this device, and answers with evidence you can inspect.
       </p>
+
+      {!hasApiKey && (
+        <div className="key-banner">
+          <span className="key-banner-icon"><KeyRound size={20} /></span>
+          <div>
+            <strong>Connect OpenAI to activate the engine</strong>
+            <p>Add your API key once. Embeddings, retrieval, and grounded answers run directly from this app.</p>
+          </div>
+          <button onClick={onConnectKey}>Add API key</button>
+        </div>
+      )}
 
       <div className="suggestion-grid">
         {suggestions.map(({ icon: Icon, title, prompt, className }) => (
@@ -70,11 +84,11 @@ export function Welcome({ onPrompt }: WelcomeProps) {
       </div>
 
       <div className="welcome-features">
-        <span><BookOpen size={14} /> Grounded in your sources</span>
+        <span><ShieldCheck size={14} /> {hasApiKey ? 'API key connected' : 'Key stays on this device'}</span>
         <i />
-        <span><Globe2 size={14} /> Connected to the web</span>
+        <span><FileSearch size={14} /> Local vector index</span>
         <i />
-        <span><FlaskConical size={14} /> Built for exploration</span>
+        <span><Globe2 size={14} /> Cited, web-ready answers</span>
       </div>
     </div>
   );

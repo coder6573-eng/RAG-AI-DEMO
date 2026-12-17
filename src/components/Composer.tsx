@@ -5,6 +5,7 @@ import {
   ChevronDown,
   FileText,
   Globe2,
+  LoaderCircle,
   Microscope,
   Paperclip,
   X,
@@ -15,41 +16,50 @@ type ComposerProps = {
   draft: string;
   attachments: Source[];
   webSearch: boolean;
+  deepResearch: boolean;
+  model: string;
+  busy: boolean;
   onDraftChange: (value: string) => void;
   onSubmit: () => void;
   onFiles: (files: FileList | File[]) => void;
   onRemoveAttachment: (id: string) => void;
   onToggleWeb: () => void;
+  onToggleDeepResearch: () => void;
+  onModelChange: (model: string) => void;
 };
 
 const models = [
-  { name: 'Axiom Scholar', description: 'Thoughtful, grounded answers' },
-  { name: 'Axiom Swift', description: 'Quick explanations and ideas' },
-  { name: 'Axiom Deep', description: 'Extended research workflows' },
+  { id: 'gpt-4o-mini', name: 'Axiom Swift', description: 'Fast, efficient research' },
+  { id: 'gpt-4.1-mini', name: 'Axiom Scholar', description: 'Balanced reasoning and detail' },
+  { id: 'gpt-4.1', name: 'Axiom Deep', description: 'Deep analysis for complex questions' },
 ];
 
 export function Composer({
   draft,
   attachments,
   webSearch,
+  deepResearch,
+  model,
+  busy,
   onDraftChange,
   onSubmit,
   onFiles,
   onRemoveAttachment,
   onToggleWeb,
+  onToggleDeepResearch,
+  onModelChange,
 }: ComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const modelMenuRef = useRef<HTMLDivElement>(null);
-  const [deepResearch, setDeepResearch] = useState(false);
   const [modelOpen, setModelOpen] = useState(false);
-  const [model, setModel] = useState(models[0]);
+  const selectedModel = models.find((item) => item.id === model) ?? models[0];
 
   useEffect(() => {
     const textarea = textareaRef.current;
     if (textarea) {
       textarea.style.height = 'auto';
-      textarea.style.height = `${Math.min(textarea.scrollHeight, 150)}px`;
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 168)}px`;
     }
   }, [draft]);
 
@@ -64,7 +74,7 @@ export function Composer({
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      if (draft.trim()) onSubmit();
+      if (draft.trim() && !busy) onSubmit();
     }
   };
 
@@ -75,9 +85,9 @@ export function Composer({
           <div className="attachment-row">
             {attachments.map((file) => (
               <div className="attachment-chip" key={file.id}>
-                <span><FileText size={16} /></span>
-                <div><strong>{file.name}</strong><small>{file.kind} · {file.size}</small></div>
-                <button onClick={() => onRemoveAttachment(file.id)} aria-label={`Remove ${file.name}`}><X size={14} /></button>
+                <span><FileText size={17} /></span>
+                <div><strong>{file.name}</strong><small>{file.kind} · {file.chunkCount ?? 0} indexed chunks</small></div>
+                <button onClick={() => onRemoveAttachment(file.id)} aria-label={`Remove ${file.name}`}><X size={15} /></button>
               </div>
             ))}
           </div>
@@ -88,7 +98,7 @@ export function Composer({
           value={draft}
           onChange={(event) => onDraftChange(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask a question, or drop a file to explore…"
+          placeholder="Ask about your documents, or explore something new…"
           aria-label="Message Axiom"
         />
         <div className="composer-toolbar">
@@ -98,51 +108,57 @@ export function Composer({
               type="file"
               hidden
               multiple
-              accept=".txt,.md,.csv,.json,.html,.htm,.xml"
+              accept=".pdf,.docx,.txt,.md,.csv,.json,.xml,.html,.htm"
               onChange={(event) => {
                 if (event.target.files) onFiles(event.target.files);
                 event.target.value = '';
               }}
             />
             <button className="attach-button" onClick={() => fileRef.current?.click()} title="Add sources" aria-label="Add sources">
-              <Paperclip size={18} />
+              <Paperclip size={19} />
             </button>
             <span className="tool-divider" />
             <button className={`tool-button ${webSearch ? 'active' : ''}`} onClick={onToggleWeb}>
-              <Globe2 size={16} /><span>Web search</span>{webSearch && <i />}
+              <Globe2 size={17} /><span>Web search</span>{webSearch && <i />}
             </button>
             <button
               className={`tool-button ${deepResearch ? 'active' : ''}`}
-              onClick={() => setDeepResearch((value) => !value)}
+              onClick={onToggleDeepResearch}
             >
-              <Microscope size={16} /><span>Deep research</span>{deepResearch && <i />}
+              <Microscope size={17} /><span>Deep research</span>{deepResearch && <i />}
             </button>
           </div>
           <div className="composer-actions">
             <div className="model-picker" ref={modelMenuRef}>
               {modelOpen && (
                 <div className="model-menu">
-                  <div className="model-menu-label">CHOOSE YOUR RESEARCH MODE</div>
+                  <div className="model-menu-label">OPENAI MODEL</div>
                   {models.map((item) => (
-                    <button key={item.name} onClick={() => { setModel(item); setModelOpen(false); }}>
+                    <button key={item.id} onClick={() => { onModelChange(item.id); setModelOpen(false); }}>
                       <span><strong>{item.name}</strong><small>{item.description}</small></span>
-                      {model.name === item.name && <Check size={16} />}
+                      {selectedModel.id === item.id && <Check size={17} />}
                     </button>
                   ))}
                 </div>
               )}
               <button className="model-button" onClick={() => setModelOpen((value) => !value)}>
-                <span>{model.name}</span><ChevronDown size={14} />
+                <span>{selectedModel.name}</span><ChevronDown size={15} />
               </button>
             </div>
-            <button className="send-button" disabled={!draft.trim()} onClick={onSubmit} aria-label="Send message">
-              <ArrowUp size={20} strokeWidth={2.2} />
+            <button
+              className="send-button"
+              disabled={!draft.trim() || busy}
+              onClick={onSubmit}
+              aria-label="Send message"
+              title={busy ? 'Axiom is working…' : 'Send message'}
+            >
+              {busy ? <LoaderCircle className="spin" size={21} /> : <ArrowUp size={21} strokeWidth={2.2} />}
             </button>
           </div>
         </div>
       </div>
       <div className="composer-note">
-        <span>Axiom is ready for your AI engine</span><i />Verify important scientific information.
+        <span>Your API key stays on this device</span><i />Answers can make mistakes. Verify important information.
       </div>
     </div>
   );

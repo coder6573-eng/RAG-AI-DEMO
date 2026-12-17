@@ -72,14 +72,20 @@ async function requestOpenAI<T>(path: string, apiKey: string, init?: RequestInit
   if (!key) throw new Error('Add your OpenAI API key in Agent settings first.');
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    const response = await fetch(API_ROOT + path, {
-      ...init,
-      headers: {
-        Authorization: 'Bearer ' + key,
-        'Content-Type': 'application/json',
-        ...init?.headers,
-      },
-    });
+    let response: Response;
+    try {
+      response = await fetch(API_ROOT + path, {
+        ...init,
+        headers: {
+          Authorization: 'Bearer ' + key,
+          'Content-Type': 'application/json',
+          ...init?.headers,
+        },
+      });
+    } catch {
+      throw new Error('Could not reach OpenAI. Check your internet connection and try again.');
+    }
+
     if (response.ok) return await response.json() as T;
 
     if ((response.status === 429 || response.status >= 500) && attempt < 2) {
@@ -129,10 +135,10 @@ function chunkText(value: string, maxLength = 1400, overlap = 180): string[] {
 async function extractPdf(file: File): Promise<string> {
   const pdfjs = await import(/* @vite-ignore */ PDF_MODULE) as {
     GlobalWorkerOptions: { workerSrc: string };
-    getDocument: (options: { data: ArrayBuffer }) => { promise: Promise<PdfDocument> };
+    getDocument: (options: { data: Uint8Array }) => { promise: Promise<PdfDocument> };
   };
   pdfjs.GlobalWorkerOptions.workerSrc = PDF_WORKER;
-  const pdf = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
+  const pdf = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const pages: string[] = [];
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
     const page = await pdf.getPage(pageNumber);
@@ -149,7 +155,10 @@ function loadMammoth(): Promise<void> {
     const script = document.createElement('script');
     script.src = MAMMOTH_SCRIPT;
     script.onload = () => resolve();
-    script.onerror = () => reject(new Error('Could not load the DOCX reader. Check your connection and retry.'));
+    script.onerror = () => {
+      mammothLoader = null;
+      reject(new Error('Could not load the DOCX reader. Check your connection and retry.'));
+    };
     document.head.appendChild(script);
   });
   return mammothLoader;
@@ -327,23 +336,27 @@ export async function generateAnswer(
   ].join('\n');
 
   const input = 'Question:\n' + question + '\n\nDocument excerpts:\n' + (context || 'None retrieved.');
+  const body: Record<string, unknown> = {
+    model: settings.model,
+    instructions,
+    input,
+    temperature: settings.creativity,
+    max_output_tokens: settings.deepResearch ? 1800 : 1000,
+    store: false,
+  };
+  if (settings.webSearch) {
+    body.tools = [{ type: 'web_search_preview' }];
+  }
+
   const payload = await requestOpenAI<ResponsePayload>('/responses', settings.apiKey, {
     method: 'POST',
-    body: JSON.stringify({
-      model: settings.model,
-      instructions,
-      input,
-      temperature: settings.creativity,
-      max_output_tokens: settings.deepResearch ? 1800 : 1000,
-      tools: settings.webSearch ? [{ type: 'web_search_preview' }] : [],
-      store: false,
-    }),
+    body: JSON.stringify(body),
   });
 
   const content = responseText(payload);
   if (!content) throw new Error('OpenAI returned an empty response. Please try again.');
 
-  const citations: Citation[] = settings.citations ? chunks.map((chunk, index) => ({
+  const citations: Citation[] = settings.citations ? chunks.map((chunk) => ({
     title: chunk.sourceName + ' · excerpt ' + (chunk.chunkIndex + 1),
     publisher: 'Local document · match ' + Math.round(chunk.score * 100) + '%',
     sourceId: chunk.sourceId,
