@@ -42,12 +42,13 @@ export function SettingsModal({ settings, connection, onSave, onClose }: Setting
             <div className="api-fields">
               <label>API base URL<input value={connectionDraft.baseUrl} onChange={(event) => updateConnection('baseUrl', event.target.value)} placeholder="https://api.openai.com/v1" autoComplete="url" /></label>
               <label>Model name<input value={connectionDraft.model} onChange={(event) => updateConnection('model', event.target.value)} placeholder="gpt-4o-mini" /></label>
+              <label>Embedding model<input value={connectionDraft.embeddingModel} onChange={(event) => updateConnection("embeddingModel", event.target.value)} placeholder="text-embedding-3-small" /></label>
               <label className="api-key-field">API key
                 <span className="api-key-input"><input type={showKey ? 'text' : 'password'} value={connectionDraft.apiKey} onChange={(event) => updateConnection('apiKey', event.target.value)} placeholder="Paste your provider API key" autoComplete="off" spellCheck={false} /><button type="button" onClick={() => setShowKey((value) => !value)} aria-label={showKey ? 'Hide API key' : 'Show API key'}>{showKey ? <EyeOff size={16} /> : <Eye size={16} />}</button></span>
               </label>
             </div>
             <p className="field-help">Works with providers that support the OpenAI-compatible chat completions API. Use the provider’s exact base URL and model ID.</p>
-            <p className="api-security-note"><PlugZap size={13} /> Your key is kept in app memory only and is not saved to browser storage. It is sent directly to the API provider when you chat. Do not use a key you cannot afford to expose on this device.</p>
+            <p className="api-security-note"><PlugZap size={13} /> Your key stays in app memory and is sent through the local RAG service to your configured provider. Do not expose or share this device while a key is active.</p>
           </section>
 
           <section className="modal-section">
@@ -80,14 +81,14 @@ export function SettingsModal({ settings, connection, onSave, onClose }: Setting
           </section>
 
           <section className="modal-section modal-toggles">
-            <div><span><strong>Ground answers in sources</strong><small>Document retrieval will be added as a separate RAG engine.</small></span><button className={`toggle ${draft.documentSearch ? 'on' : ''}`} role="switch" aria-checked={draft.documentSearch} onClick={() => setDraft({ ...draft, documentSearch: !draft.documentSearch })}><span /></button></div>
+            <div><span><strong>Ground answers in sources</strong><small>Index uploaded text files and retrieve relevant passages.</small></span><button className={`toggle ${draft.documentSearch ? 'on' : ''}`} role="switch" aria-checked={draft.documentSearch} onClick={() => setDraft({ ...draft, documentSearch: !draft.documentSearch })}><span /></button></div>
             <div><span><strong>Allow live web search</strong><small>Web search needs a search provider integration.</small></span><button className={`toggle ${draft.webSearch ? 'on' : ''}`} role="switch" aria-checked={draft.webSearch} onClick={() => setDraft({ ...draft, webSearch: !draft.webSearch })}><span /></button></div>
             <div><span><strong>Include inline citations</strong><small>Show citations when the connected engine supplies them.</small></span><button className={`toggle ${draft.citations ? 'on' : ''}`} role="switch" aria-checked={draft.citations} onClick={() => setDraft({ ...draft, citations: !draft.citations })}><span /></button></div>
           </section>
         </div>
 
         <footer className="modal-footer">
-          <button className="reset-button" onClick={() => { setDraft(defaultSettings); setConnectionDraft({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '' }); }}><RotateCcw size={15} /> Reset defaults</button>
+          <button className="reset-button" onClick={() => { setDraft(defaultSettings); setConnectionDraft({ baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', apiKey: '', embeddingModel: 'text-embedding-3-small' }); }}><RotateCcw size={15} /> Reset defaults</button>
           <div><button className="secondary-button" onClick={onClose}>Cancel</button><button className="primary-button" onClick={() => onSave(draft, connectionDraft)}><Check size={16} /> Save changes</button></div>
         </footer>
       </section>

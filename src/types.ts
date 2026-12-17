@@ -41,4 +41,5 @@ export type AIConnection = {
   baseUrl: string;
   model: string;
   apiKey: string;
+  embeddingModel: string;
 };

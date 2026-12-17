@@ -23,7 +23,10 @@ const defaultConnection: AIConnection = {
   baseUrl: 'https://api.openai.com/v1',
   model: 'gpt-4o-mini',
   apiKey: '',
+  embeddingModel: 'text-embedding-3-small',
 };
+
+const RAG_API = import.meta.env.VITE_RAG_API_URL || 'http://127.0.0.1:8787';
 
 const formatFileSize = (bytes: number) => {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -53,6 +56,21 @@ function App() {
     const timeout = window.setTimeout(() => setToast(null), 3200);
     return () => window.clearTimeout(timeout);
   }, [toast]);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch(`${RAG_API}/api/documents`)
+      .then((response) => response.ok ? response.json() : Promise.reject(new Error('RAG service unavailable')))
+      .then((payload) => {
+        if (cancelled || !Array.isArray(payload.documents)) return;
+        setSources(payload.documents.map((document: { id: string; name: string; characters: number }) => ({
+          id: document.id, name: document.name, size: `${document.characters.toLocaleString()} chars`,
+          kind: document.name.split('.').pop()?.toUpperCase() || 'TEXT', enabled: true,
+        })));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, []);
 
   useEffect(() => {
     const handleKeyboard = (event: KeyboardEvent) => {
@@ -91,22 +109,34 @@ function App() {
     setAttachments([]);
   };
 
-  const handleFiles = (fileList: FileList | File[]) => {
+  const handleFiles = async (fileList: FileList | File[]) => {
     const incoming = Array.from(fileList);
-    const valid = incoming.filter((file) => file.size <= 25 * 1024 * 1024);
-    if (valid.length < incoming.length) notify('Some files were skipped. The maximum file size is 25 MB.');
+    const supported = new Set(['txt', 'md', 'csv', 'json', 'html', 'htm', 'xml']);
+    const valid = incoming.filter((file) => file.size <= 25 * 1024 * 1024 && supported.has(file.name.split('.').pop()?.toLowerCase() || ''));
+    if (valid.length < incoming.length) notify('Skipped unsupported files. Use TXT, MD, CSV, JSON, HTML or XML (max 25 MB).');
     if (!valid.length) return;
-
-    const added = valid.map((file, index): Source => ({
-      id: `source-${Date.now()}-${index}`,
-      name: file.name,
-      size: formatFileSize(file.size),
-      kind: file.name.split('.').pop()?.toUpperCase() || 'FILE',
-      enabled: true,
-    }));
-    setSources((current) => [...added, ...current]);
-    setAttachments((current) => [...current, ...added]);
-    if (valid.length === incoming.length) notify(`${added.length} ${added.length === 1 ? 'source' : 'sources'} added to your research space.`);
+    for (const file of valid) {
+      try {
+        const response = await fetch(`${RAG_API}/api/ingest`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: file.name, text: await file.text(),
+            provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), embeddingModel: connection.embeddingModel.trim() },
+          }),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || 'Document indexing failed.');
+        const added: Source = {
+          id: payload.document.id, name: file.name, size: formatFileSize(file.size),
+          kind: file.name.split('.').pop()?.toUpperCase() || 'TEXT', enabled: true,
+        };
+        setSources((current) => [added, ...current.filter((item) => item.name !== file.name)]);
+        setAttachments((current) => [added, ...current]);
+        notify(`${file.name}: indexed ${payload.chunkCount} chunks ${payload.embedded ? 'with embeddings.' : 'using keyword retrieval.'}`);
+      } catch (error) {
+        notify(error instanceof Error ? error.message : `Could not index ${file.name}.`);
+      }
+    }
   };
 
   const sendMessage = async () => {
@@ -120,9 +150,7 @@ function App() {
     const pendingMessage: Message = {
       id: assistantId,
       role: 'assistant',
-      content: connection.apiKey.trim()
-        ? 'Axiom is thinking…'
-        : 'Connect an API in Agent settings to enable live AI responses. Your chat interface is ready, but no AI provider is connected yet.',
+      content: connection.apiKey.trim() ? 'Axiom is thinking…' : (settings.documentSearch && sources.some((source) => source.enabled) ? 'Searching your knowledge base…' : 'Connect an AI provider in Agent settings to enable live responses.'),
     };
 
     if (activeConversation) {
@@ -144,9 +172,29 @@ function App() {
     setDraft('');
     setAttachments([]);
 
-    if (!connection.apiKey.trim()) return;
+    if (!connection.apiKey.trim() && !(settings.documentSearch && sources.some((source) => source.enabled))) return;
 
     try {
+      const enabledSources = sources.filter((source) => source.enabled);
+      if (settings.documentSearch && enabledSources.length > 0) {
+        const ragResponse = await fetch(`${RAG_API}/api/query`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            query: content, temperature: settings.creativity,
+            provider: { baseUrl: connection.baseUrl.trim(), apiKey: connection.apiKey.trim(), model: connection.model.trim(), embeddingModel: connection.embeddingModel.trim() },
+            documentIds: enabledSources.map((source) => source.id),
+            history: (conversations.find((item) => item.id === conversationId)?.messages ?? []).filter((item) => !item.preview).slice(-8),
+          }),
+        });
+        const ragPayload = await ragResponse.json();
+        if (!ragResponse.ok) throw new Error(ragPayload.error || 'RAG request failed.');
+        const sourceLines = (ragPayload.sources || []).map((source: { id: string; title: string; chunk: number }) => `[${source.id}] ${source.title}, chunk ${source.chunk}`).join('\n');
+        const groundedAnswer = ragPayload.answer + (sourceLines ? '\n\nSources:\n' + sourceLines : '');
+        setConversations((current) => current.map((conversation) => conversation.id === conversationId
+          ? { ...conversation, messages: conversation.messages.map((item) => item.id === assistantId ? { ...item, content: groundedAnswer } : item) }
+          : conversation));
+        return;
+      }
       const baseUrl = connection.baseUrl.trim().replace(/\/+$/, '');
       const response = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
